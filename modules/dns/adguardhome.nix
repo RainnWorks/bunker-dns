@@ -1,4 +1,4 @@
-{ pkgs, ... }:
+{ pkgs, cfg, ... }:
 
 {
   services.adguardhome = {
@@ -9,9 +9,13 @@
     extraArgs = [ "--no-check-update" ];
     settings = {
       dns = {
-        bind_hosts = [ "127.0.0.1" ];
-        port = 5353;
-        upstream_dns = [ "127.0.0.1:5335" ];
+        # The front door: every device asks AdGuard Home first, so its query
+        # log shows the device that asked. CoreDNS sits behind it (see
+        # coredns.nix) and forwards on to Unbound. 0.0.0.0 is the wildcard,
+        # so the floating address is answered too when keepalived adds it.
+        bind_hosts = [ "0.0.0.0" ];
+        port = 53;
+        upstream_dns = [ "127.0.0.1:5300" ];
         bootstrap_dns = [];
         fallback_dns = [];
         ratelimit = 0;
@@ -39,6 +43,15 @@
       };
       querylog = {
         enabled = true;
+        # Leave out the Pi's own health checks (keepalived asks these every
+        # few seconds, the deploy now and then), so the log is the devices'.
+        # `|name^` is that name exactly, not its subdomains.
+        ignored = [
+          "|vrrp-check.${cfg.domain}^"
+          "|deploy-check.${cfg.domain}^"
+          "|cloudflare.com^"
+        ];
+        ignored_enabled = true;
         file_enabled = false;
         interval = "24h";
         size_memory = 256;
@@ -54,6 +67,10 @@
         { enabled = true; url = "https://easylist-downloads.adblockplus.org/fanboy-annoyance.txt"; name = "Annoyances"; id = 1604764608; }
       ];
       user_rules = [
+        # Names under your domain always get CoreDNS's local answer, as when
+        # CoreDNS was in front of AdGuard. No list can block them, so a bad
+        # list can't fail keepalived's local-name check on both nodes.
+        "@@||${cfg.domain}^$dnstype=A,important"
         "@@||device-api.urbanairship.com^$important"
         "@@||fonts.gstatic.com^$important"
         "@@||www.passportjs.org^$important"
@@ -105,8 +122,8 @@
   };
 
   systemd.services.adguardhome = {
-    after = [ "unbound.service" ];
-    wants = [ "unbound.service" ];
+    after = [ "coredns.service" ];
+    wants = [ "coredns.service" ];
   };
 
   systemd.services.adguardhome.serviceConfig = {

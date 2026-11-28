@@ -60,7 +60,9 @@ in
   };
 
   testScript = ''
-    VIP = "${cfg.vip.address}"
+    import json
+
+    VIP ="${cfg.vip.address}"
     LOCAL = "${cfg.localIP}"
     DRAIN = "/var/lib/keepalived/drained"
 
@@ -95,7 +97,7 @@ in
 
     start_all()
     for n in [dns1, dns2]:
-        n.wait_for_unit("coredns.service")
+        n.wait_for_unit("adguardhome.service")
         n.wait_until_succeeds(
             "systemctl show -p LastTriggerUSecMonotonic keepalived-boot-delay.timer | grep -vq 'LastTriggerUSecMonotonic=0'"
         )
@@ -107,6 +109,17 @@ in
         stays(dns1, dns2, 10)
         for addr in [VIP, "${own.dns1}", "${own.dns2}"]:
             answers(addr)
+
+    with subtest("AdGuard Home's query log shows the device that asked"):
+        client.succeed(f"dig +short +time=2 +tries=1 @{VIP} querylog-check.${cfg.domain}")
+        querylog = "${pkgs.curl}/bin/curl -sf 'http://127.0.0.1:3000/control/querylog?search={}'"
+        dns1.wait_until_succeeds(
+            querylog.format("querylog-check") + " | grep -qF '\"client\":\"192.168.1.10\"'",
+            timeout=30,
+        )
+        # keepalived's checks, asked by the Pi itself, are left out of it.
+        out = json.loads(dns1.succeed(querylog.format("vrrp-check")))
+        assert out["data"] == [], out
 
     with subtest("draining the backup moves nothing"):
         dns2.succeed(f"touch {DRAIN}")
@@ -125,7 +138,7 @@ in
         dns1.shutdown()
         answers()
         dns1.start()
-        dns1.wait_for_unit("coredns.service")
+        dns1.wait_for_unit("adguardhome.service")
         dns1.wait_for_unit("keepalived.service")
         stays(dns2, dns1)
 
@@ -135,11 +148,11 @@ in
         wait_lets_go(dns2)
         answers()
 
-    with subtest("CoreDNS down on dns1: dns2 takes the address"):
-        dns1.succeed("systemctl stop coredns")
+    with subtest("AdGuard Home, the front door, down on dns1: dns2 takes the address"):
+        dns1.succeed("systemctl stop adguardhome")
         wait_holds(dns2)
         answers()
-        dns1.succeed("systemctl start coredns")
+        dns1.succeed("systemctl start adguardhome")
         wait_holds(dns1)
         wait_lets_go(dns2)
 
