@@ -1,11 +1,13 @@
 { config, pkgs, cfg, ... }:
 
 {
-  # CoreDNS is the front door, so it is the only hop that sees real client
-  # IPs (AdGuard, behind the forward, only ever sees 127.0.0.1). The `log`
-  # plugin above records client_ip -> qname -> rcode for per-device DNS
-  # debugging. To keep this off the SD card, CoreDNS logs into its own
-  # volatile (RAM-backed) journald namespace, bounded to 16M. Read it with:
+  # CoreDNS sits behind AdGuard Home (the front door on :53, see
+  # adguardhome.nix), on 127.0.0.1:5300 only, and forwards to Unbound. It
+  # answers names under your domain itself, so they work offline. Its clients
+  # are all AdGuard, 127.0.0.1: AdGuard's query log shows which device asked.
+  # The `log` plugin records what reached CoreDNS (AdGuard's cache misses).
+  # To keep this off the SD card, CoreDNS logs into its own volatile
+  # (RAM-backed) journald namespace, bounded to 16M. Read it with:
   #   journalctl --namespace=coredns -f
   environment.etc."systemd/journald@coredns.conf".text = ''
     [Journal]
@@ -14,7 +16,8 @@
   '';
 
   environment.etc."coredns/Corefile".text = ''
-${cfg.domain}:53 {
+${cfg.domain}:5300 {
+    bind 127.0.0.1
     # Wildcard A: *.${cfg.domain} resolves to the homelab server, so local
     # services keep resolving even when the internet is down. fallthrough
     # lets every *other* query type (SOA, TXT, MX, NS, AAAA) drop to the
@@ -26,14 +29,15 @@ ${cfg.domain}:53 {
         answer "{{ .Name }} 60 IN A ${cfg.localIP}"
         fallthrough
     }
-    forward . 127.0.0.1:5353
+    forward . 127.0.0.1:5335
     log
     errors
     cache 60
 }
 
-.:53 {
-    forward . 127.0.0.1:5353
+.:5300 {
+    bind 127.0.0.1
+    forward . 127.0.0.1:5335
     log
     cache 300
     errors
@@ -46,8 +50,8 @@ ${cfg.domain}:53 {
   };
 
   systemd.services.coredns = {
-    after = [ "adguardhome.service" ];
-    wants = [ "adguardhome.service" ];
+    after = [ "unbound.service" ];
+    wants = [ "unbound.service" ];
     # Force a restart when the Corefile changes (NixOS otherwise only
     # restarts services whose unit definitions change, not their external
     # config files).

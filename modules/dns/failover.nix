@@ -14,13 +14,14 @@
 #     creates it before a reboot and removes it once the node is healthy, so a
 #     node that has just booted takes nothing by itself. `sudo rm` it to
 #     undrain by hand.
-#   - CoreDNS on it stops answering a name under your domain.
+#   - DNS on it (AdGuard Home on :53, then CoreDNS) stops answering a name
+#     under your domain.
 #   - it can't resolve an internet name and its peer can. When both can't (the
 #     internet is down), both lose the same priority and nothing moves: names
 #     under your domain still answer.
 #
-# CoreDNS listens on every address, so it answers on the floating address as
-# well as the node's own; the own addresses keep working.
+# AdGuard Home listens on every address, so it answers on the floating address
+# as well as the node's own; the own addresses keep working.
 
 let
   inherit (lib) mkOption types;

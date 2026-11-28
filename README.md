@@ -67,7 +67,7 @@ Once your router hands out the two nodes, every device on the network uses them.
 |---|---|
 | Reach a homelab service | Open `anything.example.com`. Every name under your domain resolves to `localIP`, online or off |
 | See what is being blocked | Open the AdGuard Home dashboard at `http://<node-ip>:3000` |
-| See which device asked for what | `ssh tom@<node-ip>`, then `journalctl --namespace=coredns -f` |
+| See which device asked for what | The Query log in the AdGuard Home dashboard, `http://<node-ip>:3000`. It holds the last 256 queries, in memory |
 | Change the blocklists or allowlist | Edit `filters` and `user_rules` in `modules/dns/adguardhome.nix`, then deploy |
 | Push a change without reflashing | `make deploy HOST=dns1 IP=<node-ip>` |
 | Clear a stale DNS answer | `curl http://<node-ip>:8053/flush?d=example.org` for one domain, or `curl http://<node-ip>:8053/flush` for everything |
@@ -105,17 +105,17 @@ So local names are answered first and answered locally. Every query takes the sa
 
 ```mermaid
 graph LR
-    D[Devices on network] -->|port 53| C[CoreDNS]
-    C -->|*.your domain| L[Homelab IP]
-    C -->|everything else| A[AdGuard Home :5353]
+    D[Devices on network] -->|port 53| A[AdGuard Home]
     A -->|blocked| B[NXDOMAIN]
-    A -->|allowed| U[Unbound :5335]
+    A -->|allowed| C[CoreDNS :5300]
+    C -->|*.your domain| L[Homelab IP]
+    C -->|everything else| U[Unbound :5335]
     U -->|recursive lookup| R[Root DNS servers]
 ```
 
-**CoreDNS** is the front door on port 53. For any name under your domain it answers with your homelab's address itself, with no upstream call, so those names work with the internet down. Other record types for your domain (TXT, MX, SOA) go upstream, so Let's Encrypt DNS challenges and mail lookups still work.
+**AdGuard Home** is the front door on port 53. It checks every query against the blocklists and passes clean ones on. Being first, it sees each device's own address, so its query log shows which device asked for what. Names under your domain are on its allowlist, so no blocklist can take them away.
 
-**AdGuard Home** checks everything else against the blocklists and passes clean queries on.
+**CoreDNS** listens only on the Pi itself (127.0.0.1:5300). For any name under your domain it answers with your homelab's address itself, with no upstream call, so those names work with the internet down. Other record types for your domain (TXT, MX, SOA) go upstream, so Let's Encrypt DNS challenges and mail lookups still work.
 
 **Unbound** is a recursive resolver. It asks the root servers directly instead of forwarding to Google or Cloudflare, so your lookups never go through a third party. It validates DNSSEC, and it saves its cache to the SD card every 2 hours and loads it back at boot.
 
@@ -130,7 +130,7 @@ graph LR
     V -.->|dns1 down or drained| N2[dns2]
 ```
 
-dns1 hands the address to dns2 within a few seconds when it is drained (`/var/lib/keepalived/drained` exists), when CoreDNS on it stops answering a name under your domain, when it is off, or when it can't resolve an internet name and dns2 can. dns2 won't take it while it fails those checks itself. If neither can reach the internet, nothing moves, and names under your domain keep answering. A node that has just started takes the address only once it answers. CoreDNS listens on every address, so the nodes' own addresses keep answering too.
+dns1 hands the address to dns2 within a few seconds when it is drained (`/var/lib/keepalived/drained` exists), when DNS on it stops answering a name under your domain, when it is off, or when it can't resolve an internet name and dns2 can. dns2 won't take it while it fails those checks itself. If neither can reach the internet, nothing moves, and names under your domain keep answering. A node that has just started takes the address only once it answers. AdGuard Home listens on every address, so the nodes' own addresses keep answering too.
 
 `kitchen-music` has no floating address. Its own address works as a third DNS server.
 
@@ -145,8 +145,8 @@ graph TD
     T[NTP sync by IP address] -->|clock correct| W[time-wait-sync]
     W --> U[Unbound starts]
     U --> L[Unbound cache reloads]
-    U --> A[AdGuard Home starts]
-    A --> C[CoreDNS starts]
+    U --> C[CoreDNS starts]
+    C --> A[AdGuard Home starts]
     A --> F[Filter lists refresh]
 ```
 
