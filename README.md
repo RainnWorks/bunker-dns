@@ -111,13 +111,14 @@ graph LR
     C -->|*.your domain| L[Homelab IP]
     C -->|everything else| U[Unbound :5335]
     U -->|recursive lookup| R[Root DNS servers]
+    C -.->|only if Unbound fails| F[Cloudflare, Quad9 over TLS]
 ```
 
 **AdGuard Home** is the front door on port 53. It checks every query against the blocklists and passes clean ones on. Being first, it sees each device's own address, so its query log shows which device asked for what. Names under your domain are on its allowlist, so no blocklist can take them away.
 
-**CoreDNS** listens only on the Pi itself (127.0.0.1:5300). For any name under your domain it answers with your homelab's address itself, with no upstream call, so those names work with the internet down. Other record types for your domain (TXT, MX, SOA) go upstream, so Let's Encrypt DNS challenges and mail lookups still work.
+**CoreDNS** listens only on the Pi itself (127.0.0.1:5300). For any name under your domain it answers with your homelab's address itself, with no upstream call, so those names work with the internet down. Other record types for your domain (TXT, MX, SOA) go upstream, so Let's Encrypt DNS challenges and mail lookups still work. Everything else goes to Unbound. Only when Unbound answers SERVFAIL does CoreDNS ask Cloudflare (1.1.1.1, 1.0.0.1), then Quad9 (9.9.9.9, 149.112.112.112), over DNS-over-TLS. That covers your ISP losing its route to one provider's name servers, which takes down every domain that provider hosts while the big public resolvers still answer.
 
-**Unbound** is a recursive resolver. It asks the root servers directly instead of forwarding to Google or Cloudflare, so your lookups never go through a third party. It validates DNSSEC, and it saves its cache to the SD card every 2 hours and loads it back at boot.
+**Unbound** is a recursive resolver. It asks the root servers directly instead of forwarding to Google or Cloudflare, so your lookups go through a third party only in CoreDNS's fallback, when Unbound fails. It validates DNSSEC, and it saves its cache to the SD card every 2 hours and loads it back at boot.
 
 ### The floating address
 
