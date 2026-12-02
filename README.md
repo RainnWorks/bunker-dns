@@ -67,7 +67,7 @@ Once your router hands out the two nodes, every device on the network uses them.
 |---|---|
 | Reach a homelab service | Open `anything.example.com`. Every name under your domain resolves to `localIP`, online or off |
 | See what is being blocked | Open the AdGuard Home dashboard at `http://<node-ip>:3000` |
-| See which device asked for what | The Query log in the AdGuard Home dashboard, `http://<node-ip>:3000`. It holds the last 256 queries, in memory |
+| See which device asked for what | The Query log in the AdGuard Home dashboard, `http://<node-ip>:3000`. It holds the last 5000 queries, in memory only (nothing on the SD card). RainnWorks' Tower pulls it every minute and keeps 30 days |
 | Change the blocklists or allowlist | Edit `filters` and `user_rules` in `modules/dns/adguardhome.nix`, then deploy |
 | Push a change without reflashing | `make deploy HOST=dns1 IP=<node-ip>` |
 | Clear a stale DNS answer | `curl http://<node-ip>:8053/flush?d=example.org` for one domain, or `curl http://<node-ip>:8053/flush` for everything |
