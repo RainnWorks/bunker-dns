@@ -19,6 +19,11 @@
 #   - it can't resolve an internet name and its peer can. When both can't (the
 #     internet is down), both lose the same priority and nothing moves: names
 #     under your domain still answer.
+#   - its connection-tracking table is 90% full and its peer's isn't. A full
+#     table drops packets before DNS sees them, which the checks above,
+#     asked over loopback, barely notice: on 2026-12-01 dns1's full table
+#     dropped packets for 90 minutes while it passed them. DNS itself is no
+#     longer tracked (conntrack.nix), so this is the backstop.
 #
 # AdGuard Home listens on every address, so it answers on the floating address
 # as well as the node's own; the own addresses keep working.
@@ -40,6 +45,14 @@ let
   '';
   internetNames = pkgs.writeShellScript "vrrp-internet-names" ''
     ${dig} +short +time=2 +tries=1 @127.0.0.1 cloudflare.com A | ${pkgs.gnugrep}/bin/grep -q .
+  '';
+  # Passes while the table is under 90% full, or conntrack isn't loaded.
+  conntrackRoom = pkgs.writeShellScript "vrrp-conntrack-room" ''
+    f=/proc/sys/net/netfilter/nf_conntrack
+    [ -r "$f"_count ] || exit 0
+    read -r count < "$f"_count
+    read -r max < "$f"_max
+    [ $((count * 10)) -lt $((max * 9)) ]
   '';
 in
 {
@@ -93,14 +106,26 @@ in
           weight = -60;
           extraConfig = "init_fail";
         };
+        # -100 puts a full primary (150) below a backup with room (100); with
+        # the internet down for both, 1 (keepalived's floor) against 40. Both
+        # full, the primary keeps the address.
+        conntrack_room = {
+          script = "${conntrackRoom}";
+          interval = 3;
+          timeout = 2;
+          fall = 2;
+          rise = 5;
+          weight = -100;
+        };
       };
       vrrpInstances.dns = {
         interface = failover.interface;
         virtualRouterId = 53;
         # The primary at 150, the backup at 100. The internet check takes 60
         # off, which puts the primary below the backup only when the backup
-        # still passes. The other two checks put a node in FAULT: it holds
-        # nothing and the other takes over.
+        # still passes; a full conntrack table takes 100 off. The drain and
+        # local-name checks put a node in FAULT: it holds nothing and the
+        # other takes over.
         priority = if me == cfg.vip.primary then 150 else 100;
         unicastSrcIp = own.address;
         unicastPeers = [ failover.peer ];
@@ -108,7 +133,7 @@ in
           addr = "${cfg.vip.address}/${toString own.prefixLength}";
           dev = failover.interface;
         }];
-        trackScripts = [ "not_drained" "local_names" "internet_names" ];
+        trackScripts = [ "not_drained" "local_names" "internet_names" "conntrack_room" ];
         extraConfig = ''
           # Drop VRRP packets from anything but the peer.
           check_unicast_src

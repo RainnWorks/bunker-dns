@@ -5,7 +5,10 @@
 # Runs the real DNS stack (modules/dns) and modules/dns/failover.nix in VMs,
 # with the test VLAN's eth1 standing in for the Pis' enu1u4. There is no
 # internet in the VMs, so Unbound answers cloudflare.com from local data,
-# which the test removes to fake a node that can't resolve the internet.
+# which the test removes to fake a node that can't resolve the internet. For
+# an outage like Free's on 2026-12-01, dns1's default route points at the
+# client, which drops what it's sent (it doesn't forward), and the client
+# sends a storm of queries with tests/dnsblast.py.
 { pkgs, ... }:
 
 let
@@ -176,6 +179,63 @@ in
         answers()
         unbound_internet(dns1, True)
         unbound_internet(dns2, True)
+
+    with subtest("conntrack is the size we set, and DNS isn't in it"):
+        for n in [dns1, dns2]:
+            n.succeed("[ $(sysctl -n net.netfilter.nf_conntrack_max) = 32768 ]")
+            n.succeed("[ $(sysctl -n net.netfilter.nf_conntrack_buckets) = 8192 ]")
+            n.succeed("iptables -t raw -S bunker-notrack-in | grep -q -- '--dport 53'")
+
+    with subtest("an internet outage under a query storm doesn't fill conntrack"):
+        # As on 2026-12-01, when Free went down: the route out leads nowhere,
+        # and devices keep asking for names that can't resolve, each query
+        # from its own port. With DNS tracked, these 60 a second filled the
+        # Pi Zero's 4096 entries within the minute (every hop a 30 s entry).
+        wait_holds(dns1)
+        dns1.succeed("ip route add default via 192.168.1.10 dev eth1")
+        dns1.succeed("dmesg -C")
+        dns1.succeed(
+            "(for i in $(seq 1 75); do cat /proc/sys/net/netfilter/nf_conntrack_count; sleep 1; done"
+            " > /tmp/conntrack-count) >/dev/null 2>&1 &"
+        )
+        # A name under your domain, once a second throughout.
+        client.succeed(
+            "(for i in $(seq 1 60); do dig +short +time=2 +tries=1 @" + VIP + " sonarr.${cfg.domain}; sleep 1; done"
+            " > /tmp/local-names) >/dev/null 2>&1 &"
+        )
+        storm = json.loads(client.succeed(
+            "${pkgs.python3}/bin/python3 ${./dnsblast.py} " + VIP + " 3600 60 '{r}.example.org' 3 900"
+        ))
+        print(storm)
+        dns1.sleep(15)
+        counts = [int(c) for c in dns1.succeed("cat /tmp/conntrack-count").split()]
+        print(f"conntrack entries on dns1: peak {max(counts)}")
+        assert max(counts) < 1000, counts
+        dns1.fail("dmesg | grep -q 'table full'")
+        local = client.succeed("cat /tmp/local-names").split()
+        assert len(local) >= 55 and all(a == LOCAL for a in local), local
+        assert storm["sent"] == 3600 and storm["send_errors"] == 0, storm
+        assert has(dns1) and not has(dns2)
+        dns1.succeed("ip route del default via 192.168.1.10 dev eth1")
+
+    with subtest("dns1's conntrack table full: dns2 takes the address"):
+        # Metrics scrapes are tracked, and wait 2 minutes in TIME_WAIT. Shrink
+        # the table to what's in it.
+        for _ in range(3):
+            client.succeed(
+                "exec 3<>/dev/tcp/${own.dns1}/9100; echo -e 'GET /metrics HTTP/1.0\\r\\n\\r' >&3; cat <&3 >/dev/null"
+            )
+        dns1.succeed(
+            "n=$(cat /proc/sys/net/netfilter/nf_conntrack_count); [ $n -gt 0 ];"
+            " sysctl -w net.netfilter.nf_conntrack_max=$n"
+        )
+        wait_holds(dns2)
+        wait_lets_go(dns1)
+        answers()
+        dns1.succeed("sysctl -w net.netfilter.nf_conntrack_max=32768")
+        wait_holds(dns1)
+        wait_lets_go(dns2)
+        answers()
 
     with subtest("dns1 loses power: dns2 takes the address"):
         wait_holds(dns1)

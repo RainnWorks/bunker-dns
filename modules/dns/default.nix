@@ -6,6 +6,7 @@
     ./adguardhome.nix
     ./coredns.nix
     ./flush-api.nix
+    ./conntrack.nix
   ];
 
   # Resolve own queries via local CoreDNS so the Pi itself sees the same
