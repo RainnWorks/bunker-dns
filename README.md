@@ -118,7 +118,9 @@ graph LR
 
 **CoreDNS** listens only on the Pi itself (127.0.0.1:5300). For any name under your domain it answers with your homelab's address itself, with no upstream call, so those names work with the internet down. Other record types for your domain (TXT, MX, SOA) go upstream, so Let's Encrypt DNS challenges and mail lookups still work. Everything else goes to Unbound. Only when Unbound answers SERVFAIL does CoreDNS ask Cloudflare (1.1.1.1, 1.0.0.1), then Quad9 (9.9.9.9, 149.112.112.112), over DNS-over-TLS. That covers your ISP losing its route to one provider's name servers, which takes down every domain that provider hosts while the big public resolvers still answer.
 
-**Unbound** is a recursive resolver. It asks the root servers directly instead of forwarding to Google or Cloudflare, so your lookups go through a third party only in CoreDNS's fallback, when Unbound fails. It validates DNSSEC, and it saves its cache to the SD card every 2 hours and loads it back at boot.
+**Unbound** is a recursive resolver. It asks the root servers directly instead of forwarding to Google or Cloudflare, so your lookups go through a third party only in CoreDNS's fallback, when Unbound fails. It validates DNSSEC, and it saves its cache to the SD card every 2 hours and loads it back at boot. When it can't reach a name's servers within 1.8 s, it answers from its cache even after the answer's TTL has run out, for up to a day, so names your devices use keep working through an internet outage.
+
+**Connection tracking.** The firewall tracks every flow it sees, in a table the Zero 2 W's kernel sizes at 4096 entries, and each DNS query used to be three flows (device to AdGuard Home, AdGuard to CoreDNS, CoreDNS to Unbound) of 30 s each. When Free went down on 1 December 2026, devices asked again and again for names that couldn't resolve, dns1's table filled, and for 90 minutes it dropped packets, its own VRRP adverts among them. DNS on port 53, loopback and VRRP are now untracked (`modules/dns/conntrack.nix`); the table holds the rest, up to 32768 entries.
 
 ### The floating address
 
@@ -131,7 +133,7 @@ graph LR
     V -.->|dns1 down or drained| N2[dns2]
 ```
 
-dns1 hands the address to dns2 within a few seconds when it is drained (`/var/lib/keepalived/drained` exists), when DNS on it stops answering a name under your domain, when it is off, or when it can't resolve an internet name and dns2 can. dns2 won't take it while it fails those checks itself. If neither can reach the internet, nothing moves, and names under your domain keep answering. A node that has just started takes the address only once it answers. AdGuard Home listens on every address, so the nodes' own addresses keep answering too.
+dns1 hands the address to dns2 within a few seconds when it is drained (`/var/lib/keepalived/drained` exists), when DNS on it stops answering a name under your domain, when it is off, when it can't resolve an internet name and dns2 can, or when its connection-tracking table is 90% full and dns2's isn't. dns2 won't take it while it fails those checks itself. If neither can reach the internet, nothing moves, and names under your domain keep answering. A node that has just started takes the address only once it answers. AdGuard Home listens on every address, so the nodes' own addresses keep answering too.
 
 `kitchen-music` has no floating address. Its own address works as a third DNS server.
 
@@ -170,7 +172,7 @@ The Zero 2 W nodes also have zram swap: compressed swap in RAM, up to half of it
 
 ## Limits
 
-- **Only your own names survive an outage.** Public sites still need the internet. Unbound can answer only what it already has in its cache.
+- **Only your own names survive an outage.** Public sites still need the internet. Unbound can answer only what it already has in its cache, for up to a day.
 - **Your domain has one address.** Every `*.example.com` name points at `localIP`. There are no per-name records, so this suits one homelab server behind a reverse proxy.
 - **IPv4 only.** Unbound does not use IPv6 for its lookups, and CoreDNS answers local names with A records only.
 - **Nothing has a password on your LAN.** The AdGuard Home dashboard and the `/flush` endpoint have no login, and `kitchen-music` turns its firewall off because AirPlay and Spotify Connect use changing ports. Run the nodes on a network you trust.
@@ -224,6 +226,7 @@ modules/
   observability.nix          # Prometheus node exporter
 scripts/                     # setup, build, flash, deploy, test
 tests/failover.nix           # two DNS nodes in VMs, failing over
+tests/dnsblast.py            # a storm of DNS queries, each from its own port
 assets/src/                  # README artwork sources and render script
 ```
 

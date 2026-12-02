@@ -31,6 +31,15 @@
         prefetch = true;
         prefetch-key = true;
 
+        # When the internet is down, answer what's in the cache even after
+        # its TTL runs out, for up to a day (RFC 8767). Unbound asks upstream
+        # first and waits 1.8 s for an answer before it gives the old one,
+        # with a 30 s TTL. During Free's outage on 2026-12-01 every expired
+        # name failed instead, and devices asked again and again.
+        serve-expired = true;
+        serve-expired-ttl = 86400;
+        serve-expired-client-timeout = 1800;
+
         msg-cache-size = "2m";
         rrset-cache-size = "4m";
         key-cache-size = "512k";
