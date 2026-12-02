@@ -58,12 +58,13 @@
         # Tower pulls the buffer every minute through the API
         # (/control/querylog) and keeps 30 days (Inlustra/thenairn.com's
         # dns-log service), so the buffer only has to outlast one pull at
-        # the house's busiest. dns1 answered up to 341 queries a minute on
-        # 2026-12-02; 5000 entries is over ten times that, and costs about
-        # 8 MB (1.6 KB an entry, measured on AdGuard 0.107.79).
+        # the house's busiest. dns1 answered up to 651 queries in a minute on
+        # the afternoon of 2026-12-02; 10000 entries is fifteen times that,
+        # and costs about 16 MB (1.6 KB an entry, measured on AdGuard
+        # 0.107.79). Tower warns in its log if a pull ever finds a gap.
         file_enabled = false;
         interval = "24h";
-        size_memory = 5000;
+        size_memory = 10000;
       };
       statistics = {
         enabled = false;
@@ -136,10 +137,10 @@
   };
 
   # 128M, the ceiling AdGuard reached loading its lists, plus the query
-  # log's 8 MB buffer (querylog.size_memory above) and as much again for
+  # log's 16 MB buffer (querylog.size_memory above) and 16 MB more for
   # answering Tower's pulls of it.
   systemd.services.adguardhome.serviceConfig = {
-    MemoryMax = "144M";
+    MemoryMax = "160M";
   };
 
   # AdGuard tries to download filter lists on startup, but DNS isn't ready yet.
