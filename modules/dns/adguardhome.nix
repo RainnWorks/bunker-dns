@@ -52,9 +52,19 @@
           "|cloudflare.com^"
         ];
         ignored_enabled = true;
+        # In memory only: never written to the SD card. AdGuard keeps the
+        # last size_memory entries in a ring buffer and drops the oldest;
+        # with file_enabled off it never flushes them to querylog.json.
+        # Tower pulls the buffer every minute through the API
+        # (/control/querylog) and keeps 30 days (Inlustra/thenairn.com's
+        # dns-log service), so the buffer only has to outlast one pull at
+        # the house's busiest. dns1 answered up to 651 queries in a minute on
+        # the afternoon of 2026-12-02; 10000 entries is fifteen times that,
+        # and costs about 16 MB (1.6 KB an entry, measured on AdGuard
+        # 0.107.79). Tower warns in its log if a pull ever finds a gap.
         file_enabled = false;
         interval = "24h";
-        size_memory = 256;
+        size_memory = 10000;
       };
       statistics = {
         enabled = false;
@@ -126,8 +136,11 @@
     wants = [ "coredns.service" ];
   };
 
+  # 128M, the ceiling AdGuard reached loading its lists, plus the query
+  # log's 16 MB buffer (querylog.size_memory above) and 16 MB more for
+  # answering Tower's pulls of it.
   systemd.services.adguardhome.serviceConfig = {
-    MemoryMax = "128M";
+    MemoryMax = "160M";
   };
 
   # AdGuard tries to download filter lists on startup, but DNS isn't ready yet.
@@ -158,9 +171,9 @@
   };
 
   # AdGuard's working dir intentionally persists on the SD card (no tmpfs).
-  # The high-churn writers — query log and statistics — are already disabled
-  # above, so on-disk writes are just the ~daily filter-list refresh and the
-  # occasional config rewrite: negligible wear. Persisting matters because the
+  # The high-churn writers — the query log's file and statistics — are
+  # disabled above, so on-disk writes are just the ~daily filter-list
+  # refresh and the occasional config rewrite: negligible wear. Persisting matters because the
   # filter lists then survive reboots; a RAM-backed dir would force a full
   # re-download on every boot, opening a fail-open window and breaking blocking
   # whenever a list's source is unreachable (e.g. OISD's IPv4 timing out).
